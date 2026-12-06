@@ -1,12 +1,11 @@
-#' @include generics.R
-NULL
-
 #' Leave-one-out sensitivity analysis result
 #'
 #' S4 container for the output of \code{loo_sensitivity()}. Stores the
 #' full-sample fit, leave-one-out estimates, feature-level shifts, per-sample
 #' influence aggregates, failed refits, flags, metadata profiles, and
-#' diagnostics.
+#' diagnostics. Use the accessors \code{\link{flags}}, \code{\link{shifts}},
+#' \code{\link{influenceScores}} and \code{\link{failures}} rather than
+#' reading slots directly.
 #'
 #' @slot call Matched call to \code{loo_sensitivity()}.
 #' @slot engine Engine identifier.
@@ -26,35 +25,27 @@ NULL
 #' @rdname LOOResult-class
 #' @aliases LOOResult
 #' @docType class
-#' @return An S4 object of class `LOOResult`, containing the
+#' @return An S4 object of class \code{LOOResult}, containing the
 #'   full-sample model results, leave-one-out estimates,
 #'   influence statistics, flags, profiles, and diagnostics.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(8))
-#' x <- matrix(rnorm(10 * 8), nrow = 10,
-#'             dimnames = list(paste0("gene", 1:10), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 4)),
-#'                  row.names = samples)
-#' result <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 8)
+#' result <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' is(result, "LOOResult")
-NULL
-
-# LOOResult: result container ----------------------------------------------
-
+#' @export
 setClass("LOOResult",
     slots = c(
         call         = "ANY",
         engine       = "character",
         engine_info  = "list",
         coefficients = "data.frame",  # full-sample fit: feature, term, beta, se, p
-        loo_betas    = "matrix",     # rows = feature:term, cols = left-out samples
+        loo_betas    = "matrix",      # rows = feature:term, cols = left-out samples
         loo_se       = "matrix",
-        shifts       = "data.frame", # long: feature, term, sample, delta, dfbetas, ...
-        influence    = "data.frame", # per-sample aggregate scores
-        failures     = "data.frame", # per-sample refit errors (fail-soft)
-        flags        = "data.frame", # populated by flag_influential()
-        profiles     = "list",      # populated by profile_flags()
+        shifts       = "data.frame",  # long: feature, term, sample, delta, std_shift, ...
+        influence    = "data.frame",  # per-sample aggregate scores
+        failures     = "data.frame",  # per-sample refit errors (fail-soft)
+        flags        = "data.frame",  # populated by flag_influential()
+        profiles     = "list",        # populated by profile_flags()
         diagnostics  = "list",
         input_hash   = "character"
     ),
@@ -77,10 +68,11 @@ setClass("LOOResult",
 
 setValidity("LOOResult", function(object) {
     msg <- character(0)
-    if (ncol(object@loo_betas) != ncol(object@loo_se))
+    if (!identical(dim(object@loo_betas), dim(object@loo_se)))
         msg <- c(msg, "loo_betas and loo_se must have identical dimensions")
     if (nrow(object@shifts) > 0L &&
-        !all(c("feature", "term", "sample", "delta", "dfbetas") %in% colnames(object@shifts)))
+        !all(c("feature", "term", "sample", "delta", "std_shift") %in%
+             colnames(object@shifts)))
         msg <- c(msg, "shifts is missing required columns")
     if (length(msg)) msg else TRUE
 })

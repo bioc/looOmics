@@ -17,9 +17,12 @@ samples merit inspection, not automatic removal.
 
 ```r
 library(looOmics)
+library(SummarizedExperiment)
 
-# SummarizedExperiment is the primary (recommended) input interface.
-# This example assumes a normalized, log-transformed logcounts assay.
+# `se` is a SummarizedExperiment (or TreeSummarizedExperiment).
+# Other containers: SummarizedExperiment(assays = list(counts = m), colData = cd)
+# for matrices, as(eset, "SummarizedExperiment") for ExpressionSet, and
+# mia::convertFromPhyloseq() for phyloseq.
 res <- loo_sensitivity(se, ~ condition + batch, engine = "limma",
                        assay_name = "logcounts")
 
@@ -30,10 +33,12 @@ res <- flag_influential(res, method = "mad")
 res <- profile_flags(res, model_covariates = c("condition", "batch"))
 
 # Inspect
-show(res)
+res
+flags(res); influenceScores(res); shifts(res); failures(res)
 influence_by_term(res)   # per-term influence scores
 profiles(res)            # biological / technical metadata associations
 plot(res)                # per-sample influence scores
+se <- addInfluence(se, res)  # attach scores to colData(se)
 
 # Parallel execution is controlled by the user via future
 future::plan(future::multisession, workers = 4)
@@ -44,27 +49,27 @@ future::plan(future::sequential)
 
 ## Engines
 
-| Engine | Status | Notes |
-|---|---|---|
-| `lm` | Implemented | Exact match to `stats::lm` |
-| `glm` | Implemented | Family-aware inference (t-based for gaussian/quasi, z-based for binomial/poisson with fixed dispersion) |
-| `limma` | Implemented | Requires limma; select explicitly for normalized log-expression data |
-| `deseq2` | Implemented | Formula-driven; requires untransformed non-negative integer counts; size factors and dispersions re-estimated for every fit |
-| custom | Extensible | `register_engine()` |
+| Engine | Notes |
+|---|---|
+| `lm` | Exact match to `stats::lm` |
+| `glm` | Family-aware inference (t-based for gaussian/quasi, z-based for binomial/poisson with fixed dispersion) |
+| `limma` | Requires limma; for normalized log-expression data (`trend`/`robust` can be passed through `...`) |
+| `voom` | Requires limma; raw counts, voom weights re-estimated in every fit |
+| `deseq2` | Requires DESeq2; raw integer counts, main-effect designs only, `cooksCutoff = FALSE` by default |
+| custom | `register_engine()`, `unregister_engine()`, `list_engines()` |
 
-`engine = "auto"` resolves deterministically to `lm`; it does not infer the
-appropriate engine from the assay or depend on which optional packages happen
-to be installed. For raw RNA-seq counts, select `engine = "deseq2"` explicitly.
-For normalized, log-transformed expression values, select `engine = "limma"`.
+For raw RNA-seq counts, select `engine = "deseq2"` or `"voom"`. For normalized,
+log-transformed expression values, select `engine = "limma"`.
 
 ## Installation
 
 ```r
-# Install from the Bioconductor development branch after acceptance
+if (!requireNamespace("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
 BiocManager::install("looOmics")
 
-# Development
-remotes::install_github("<org>/looOmics")
+# Development version
+BiocManager::install("btanay041/looOmics")
 ```
 
 ## Parallelism
@@ -95,8 +100,12 @@ assumed to be erroneous.
   estimation steps — is rerun for every leave-one-out fit where
   appropriate.
 - Influence is quantified as deletion-based standardized coefficient
-  shifts: for ordinary linear models these coincide with classical
-  DFBETAS; for other engines they are the analogous quantity.
+  shifts, `std_shift = (beta - beta_(i)) / se_(i)`. This is *not* the
+  classical DFBETAS of `stats::dfbetas()`; it is computed identically for
+  every engine.
+- Blocking/random effects are not supported (`block` is an error), missing
+  values in model variables are rejected, and the DESeq2 engine does not
+  support interaction terms. See the vignette for details.
 
 ## License
 

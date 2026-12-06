@@ -3,32 +3,30 @@
 #' Flag influential samples
 #'
 #' @param object A \code{\linkS4class{LOOResult}} with influence metrics.
-#' @param method One of "mad" (robust z on max |DFBETAS|), "threshold"
+#' @param method One of "mad" (robust z on the chosen score), "threshold"
 #'   (absolute cutoff, default 1), "topk", or "quantile".
 #' @param threshold Numeric; MAD cutoff (default 5) or absolute cutoff
 #'   (default 1) depending on method.
 #' @param k Number of top samples for "topk".
 #' @param q Quantile for "quantile" (default 0.9).
-#' @param metric Aggregate to flag on: "max_dfbetas" (default),
-#'   "n_sig_flips", or "median_abs_delta".
+#' @param metric Aggregate to flag on: "max_std_shift" (default),
+#'   "n_sig_flips", "n_features_shifted", or "median_abs_delta". See
+#'   \code{\link{influenceScores}}. The scores are pooled over the model terms
+#'   selected in \code{\link{loo_sensitivity}} (non-intercept terms by
+#'   default).
 #'
-#' @return The input object with the populated \code{flags} slot
-#'   (columns: sample, score, metric, method, flagged).
+#' @return The input object with the populated flags (columns: sample, score,
+#'   metric, method, flagged); retrieve them with \code{\link{flags}}.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 6)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' res <- flag_influential(res, method = "topk", k = 2)
-#' res@flags
+#' flags(res)
 #' @export
 flag_influential <- function(object, method = c("mad", "threshold", "topk",
                                                 "quantile"),
                              threshold = NULL, k = NULL, q = 0.9,
-                             metric = "max_dfbetas") {
+                             metric = "max_std_shift") {
     method <- match.arg(method)
     if (!is(object, "LOOResult"))
         stop("'object' must be a LOOResult.", call. = FALSE)

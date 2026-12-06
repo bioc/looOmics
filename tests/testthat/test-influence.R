@@ -11,18 +11,19 @@ test_that("delta equals beta - beta_loo elementwise", {
     expect_equal(cell$delta, full - row, tolerance = 1e-12)
 })
 
-test_that("dfbetas equals delta / se_loo", {
+test_that("std_shift equals delta / se_loo", {
     res <- make_sim_res()
     s <- res@shifts
-    idx <- which(!is.na(s$dfbetas))
-    expect_equal(s$dfbetas[idx], s$delta[idx] / s$se[idx], tolerance = 1e-12)
+    idx <- which(!is.na(s$std_shift))
+    expect_equal(s$std_shift[idx], s$delta[idx] / s$se[idx], tolerance = 1e-12)
 })
 
 test_that("per-sample aggregates are correct maxima of the shift table", {
     res <- make_sim_res()
-    sub <- res@shifts[res@shifts$sample == "S07", ]
-    expect_equal(max(abs(sub$dfbetas), na.rm = TRUE),
-                 res@influence$max_dfbetas[res@influence$sample == "S07"])
+    sub <- res@shifts[res@shifts$sample == "S07" &
+                      res@shifts$term != "(Intercept)", ]
+    expect_equal(max(abs(sub$std_shift), na.rm = TRUE),
+                 res@influence$max_std_shift[res@influence$sample == "S07"])
     expect_equal(sum(sub$sig_flip, na.rm = TRUE),
                  res@influence$n_sig_flips[res@influence$sample == "S07"])
 })
@@ -53,4 +54,21 @@ test_that("shift table records within-term feature rank changes", {
     ok <- !res@shifts$error & !is.na(res@shifts$rank_change)
     expect_equal(res@shifts$rank_change[ok],
                  res@shifts$rank_loo[ok] - res@shifts$rank_full[ok])
+})
+
+
+test_that("std_shift is the deletion shift, not classical DFBETAS", {
+    # Documented behaviour: std_shift = (beta - beta_(i)) / se_(i). It is a
+    # constant multiple of stats::dfbetas() in a balanced two-group design,
+    # but not equal to it, so the column must not be called DFBETAS.
+    d <- make_sim_data()
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE)
+    s <- res@shifts[res@shifts$feature == "g1" &
+                    res@shifts$term == "conditionB", ]
+    fit <- lm(d$assay["g1", ] ~ d$col_data$condition)
+    classical <- stats::dfbetas(fit)[, 2]
+    expect_equal(s$std_shift, s$delta / s$se, tolerance = 1e-12)
+    expect_false(isTRUE(all.equal(unname(classical), s$std_shift,
+                                  tolerance = 1e-6)))
+    expect_false("dfbetas" %in% colnames(res@shifts))
 })

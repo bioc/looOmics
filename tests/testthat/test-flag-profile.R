@@ -1,4 +1,4 @@
-test_that("threshold method flags samples with max DFBETAS > 1", {
+test_that("threshold method flags samples with max standardized shift > 1", {
     res <- flag_influential(make_sim_res(), method = "threshold")
     expect_equal(res@flags$flagged, res@flags$score > 1)
 })
@@ -26,8 +26,7 @@ test_that("profile detects the planted batch association", {
     # Plant a metadata association: flagged sample S07 gets kit "bad"
     d$col_data$extraction <- factor(rep(c("good", "good", "bad", "good"), 3))
     d$col_data$extraction[7] <- "bad"
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(model_covariates = "condition")
 
@@ -48,8 +47,7 @@ test_that("profile requires flags first", {
 
 test_that("continuous covariates use wilcox and match wilcox.test", {
     d <- make_sim_data()
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(covariates = "depth")
     uni <- profiles(res)$univariate
@@ -63,8 +61,7 @@ test_that("rare levels are collapsed and single-level covariates dropped", {
     d <- make_sim_data()
     d$col_data$sparse <- factor(rep("lvl", 12))
     d$col_data$two_lvl <- factor(c("rare", "rare", rep(c("a", "b"), 5)))
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags()
     uni <- profiles(res)$univariate
@@ -73,33 +70,74 @@ test_that("rare levels are collapsed and single-level covariates dropped", {
 })
 
 test_that("n_features_shifted counts unique features, not feature-term pairs", {
-    res <- make_sim_res()
+    d <- make_sim_data()
+    res <- loo_sensitivity(make_se(d), ~ condition + batch, parallel = FALSE)
     s <- res@shifts
-    # A feature with 2 shifted coefficients must count once
-    sub <- s[s$sample == "S07", ]
-    expected_unique <- length(unique(sub$feature[abs(sub$dfbetas) > 1]))
+    # A feature with 2 shifted non-intercept coefficients must count once
+    sub <- s[s$sample == "S07" & s$term != "(Intercept)", ]
+    expected_unique <- length(unique(sub$feature[which(abs(sub$std_shift) > 1)]))
     expect_equal(res@influence$n_features_shifted[res@influence$sample == "S07"],
                  expected_unique)
 })
 
+test_that("shift_cutoff is configurable and validated", {
+    d <- make_sim_data()
+    se <- make_se(d)
+    lo <- loo_sensitivity(se, ~ condition, shift_cutoff = 0.1, parallel = FALSE)
+    hi <- loo_sensitivity(se, ~ condition, shift_cutoff = 5, parallel = FALSE)
+    expect_true(all(lo@influence$n_features_shifted >=
+                    hi@influence$n_features_shifted))
+    expect_true(any(lo@influence$n_features_shifted >
+                    hi@influence$n_features_shifted))
+    expect_equal(lo@diagnostics$shift_cutoff, 0.1)
+    expect_error(loo_sensitivity(se, ~ condition, shift_cutoff = -1),
+                 "shift_cutoff")
+})
+
 test_that("per-term influence scores are reported separately", {
-    res <- make_sim_res()
+    d <- make_sim_data()
+    res <- loo_sensitivity(make_se(d), ~ condition + batch, parallel = FALSE)
     bt <- influence_by_term(res)
-    expect_true(all(c("term", "sample", "max_abs_shift", "n_sig_flips") %in%
+    expect_true(all(c("term", "sample", "max_std_shift", "n_sig_flips") %in%
                     colnames(bt)))
-    expect_setequal(unique(bt$term), c("(Intercept)", "conditionB"))
-    # pooled max over terms equals the overall max_dfbetas
-    pooled <- tapply(bt$max_abs_shift, bt$sample, max, na.rm = TRUE)
-    overall <- setNames(res@influence$max_dfbetas, res@influence$sample)
+    # the intercept is excluded by default
+    expect_setequal(unique(bt$term), c("conditionB", "batchkit2"))
+    # pooled max over terms equals the overall max_std_shift
+    pooled <- tapply(bt$max_std_shift, bt$sample, max, na.rm = TRUE)
+    overall <- setNames(res@influence$max_std_shift, res@influence$sample)
     expect_equal(as.numeric(pooled[names(overall)]), as.numeric(overall))
+})
+
+test_that("intercept is excluded from pooled scores by default; terms selects", {
+    d <- make_sim_data()
+    se <- make_se(d)
+    res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
+    # shift table still contains the intercept, pooled scores do not
+    expect_true("(Intercept)" %in% res@shifts$term)
+    expect_equal(res@diagnostics$influence_terms, "conditionB")
+    sub <- res@shifts[res@shifts$term == "conditionB" &
+                      res@shifts$sample == "S07", ]
+    expect_equal(res@influence$max_std_shift[res@influence$sample == "S07"],
+                 max(abs(sub$std_shift)))
+    # explicit selection of the intercept
+    res_i <- loo_sensitivity(se, ~ condition, terms = "(Intercept)",
+                             parallel = FALSE)
+    expect_equal(res_i@diagnostics$influence_terms, "(Intercept)")
+    sub_i <- res_i@shifts[res_i@shifts$term == "(Intercept)" &
+                          res_i@shifts$sample == "S07", ]
+    expect_equal(res_i@influence$max_std_shift[res_i@influence$sample == "S07"],
+                 max(abs(sub_i$std_shift)))
+    expect_error(loo_sensitivity(se, ~ condition, terms = "nope",
+                                 parallel = FALSE), "Unknown term")
+    expect_error(loo_sensitivity(se, ~ 1, parallel = FALSE),
+                 "no non-intercept terms")
 })
 
 test_that("profile handles NA covariates and reports dropped covariates", {
     d <- make_sim_data()
     d$col_data$depth[c(1, 3, 5)] <- NA          # partial NA: still testable
     d$col_data$allna <- NA                       # fully NA: dropped
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(covariates = c("depth", "allna"))
     pr <- profiles(res)
@@ -111,8 +149,7 @@ test_that("profile handles NA covariates and reports dropped covariates", {
 test_that("profile works when every covariate is dropped", {
     d <- make_sim_data()
     d$col_data$only_level <- "x"
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(covariates = "only_level")
     pr <- profiles(res)
@@ -127,8 +164,7 @@ test_that("Fisher is selected using expected cell counts", {
     # 3 "y" vs 9 "n" (survives min_cell_size = 3): expected cell count for
     # the "y" row is 3 * 6 / 12 = 1.5 < 5, so Fisher must be selected
     d$col_data$rare <- factor(c("y", "y", "y", rep("n", 9)))
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(covariates = "rare")
     uni <- profiles(res)$univariate
@@ -138,8 +174,7 @@ test_that("Fisher is selected using expected cell counts", {
 
 test_that("model covariates are profiled and labeled by default", {
     d <- make_sim_data()
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold") |>
         profile_flags(multivariable = FALSE)
     uni <- profiles(res)$univariate
@@ -151,8 +186,7 @@ test_that("simulated Fisher tests are reproducible and preserve caller RNG", {
     d <- make_sim_data()
     d$col_data$rare <- factor(c("a", "a", "a", "b", "b", "b",
                                 "c", "c", "c", "d", "d", "d"))
-    res <- loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                           parallel = FALSE) |>
+    res <- loo_sensitivity(make_se(d), ~ condition, parallel = FALSE) |>
         flag_influential(method = "threshold")
     set.seed(999)
     before <- .Random.seed

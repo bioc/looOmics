@@ -13,6 +13,12 @@ vignette: >
 knitr::opts_chunk$set(
   collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5
 )
+has_deseq2_airway <- requireNamespace("DESeq2", quietly = TRUE) &&
+    requireNamespace("airway", quietly = TRUE)
+has_limma_airway <- requireNamespace("limma", quietly = TRUE) &&
+    requireNamespace("airway", quietly = TRUE)
+has_mia <- requireNamespace("mia", quietly = TRUE) &&
+    requireNamespace("TreeSummarizedExperiment", quietly = TRUE)
 ```
 
 # Purpose
@@ -31,109 +37,95 @@ The package reruns the relevant pipeline for every leave-one-out fit where
 appropriate: for the DESeq2 engine, for example, size factors and
 dispersions are re-estimated for every fit.
 
-# Quick start
+# Installation
 
-The recommended interface is a `SummarizedExperiment`. The first example
-uses a simulated matrix to introduce the workflow; subsequent examples show
-Bioconductor-native inputs.
+Install `looOmics` from Bioconductor with:
 
-```{r setup}
-library(looOmics)
+```{r install, eval = FALSE}
+if (!requireNamespace("BiocManager", quietly = TRUE))
+    install.packages("BiocManager")
+BiocManager::install("looOmics")
 ```
 
-We simulate 200 features, 16 samples, a two-level condition effect on the
-first 30 features, and one planted influential sample (S09):
+# Input containers
+
+`looOmics` uses `SummarizedExperiment` as its single input class: the assay
+holds features in rows and samples in columns, and `colData` holds the
+biological and technical sample metadata used both in the model formula and
+in downstream influence profiling. Subclasses work unchanged; in particular a
+`TreeSummarizedExperiment` (the Bioconductor-native container for microbiome
+data, see the `mia` package) can be passed directly.
+
+Other containers are converted with existing tools rather than with
+package-specific adapters:
+
+| You have | Convert with |
+|---|---|
+| a matrix and a sample table | `SummarizedExperiment(assays = list(counts = m), colData = cd)` |
+| an `ExpressionSet` | `as(eset, "SummarizedExperiment")` (keeps `featureData` as `rowData`) |
+| a `phyloseq` object | `mia::convertFromPhyloseq(ps)` (returns a `TreeSummarizedExperiment`) |
+
+# Quick start
+
+The first example uses a simulated dataset to introduce the workflow. We
+simulate 200 features, 16 samples, a two-level condition effect on the first
+20 features, and one planted influential sample (`S09`) that is extreme on
+those features.
+
+```{r setup, message = FALSE}
+library(looOmics)
+library(SummarizedExperiment)
+```
 
 ```{r sim}
-set.seed(42)
-n_feat <- 200
-samples <- sprintf("S%02d", 1:16)
-condition <- factor(rep(c("A", "B"), each = 8))
-batch <- factor(rep(c("kit1", "kit2"), times = 8))
-
-assay <- matrix(rnorm(n_feat * 16), n_feat, 16,
-                dimnames = list(paste0("g", 1:n_feat), samples))
-assay[1:30, condition == "B"] <- assay[1:30, condition == "B"] + 1.2
-
-# planted influential sample: S09 (group B) has extreme values on g1-g20
-assay[1:20, "S09"] <- assay[1:20, "S09"] + 6
-
-col_data <- data.frame(
-    condition = condition, batch = batch,
-    depth = round(rnorm(16, mean = 5e6, sd = 4e5)),
-    extraction = factor(rep(c("good", "good", "good", "bad"), times = 4)),
-    row.names = samples
-)
+se <- simulate_loo_data(n_features = 200, n_samples = 16, effect = 1.2,
+                        n_shifted = 20, shift = 6)
+colData(se)$extraction <- factor(rep(c("good", "good", "good", "bad"),
+                                     times = 4))
+se
 ```
 
 ## Run the leave-one-out analysis
 
 ```{r loo}
-res <- loo_sensitivity(assay, ~ condition + batch, col_data = col_data)
+res <- loo_sensitivity(se, ~ condition + batch, parallel = FALSE)
 res
 ```
 
-## Bioconductor input interoperability
-
-`looOmics` uses `SummarizedExperiment` as its primary Bioconductor input
-interface. The assay stores features in rows and samples in columns, while
-`colData` stores the biological and technical sample metadata used both in
-the differential model and in downstream influence profiling.
-
-```{r summarized-experiment}
-se <- SummarizedExperiment::SummarizedExperiment(
-    assays = list(logcounts = assay),
-    colData = S4Vectors::DataFrame(col_data)
-)
-res_se <- loo_sensitivity(
-    se, ~ condition + batch, engine = "lm",
-    assay_name = "logcounts", parallel = FALSE
-)
-res_se
-```
-
-For count-based RNA-seq analyses, use raw non-negative integer counts with
-the DESeq2 engine. The engine reconstructs and refits the DESeq2 workflow for
-each omitted sample, re-estimating size factors and dispersions rather than
-rounding or reusing normalized values.
-
-```{r deseq2-summarized-experiment}
-set.seed(21)
-count_samples <- sprintf("C%02d", 1:12)
-count_condition <- factor(rep(c("control", "treated"), each = 6),
-                          levels = c("control", "treated"))
-count_meta <- data.frame(condition = count_condition,
-                         row.names = count_samples)
-count_matrix <- matrix(
-    rnbinom(100 * 12, mu = 100, size = 10), nrow = 100,
-    dimnames = list(paste0("gene", 1:100), count_samples)
-)
-count_matrix[1:20, count_condition == "treated"] <-
-    count_matrix[1:20, count_condition == "treated"] + 80L
-se_counts <- SummarizedExperiment::SummarizedExperiment(
-    assays = list(counts = count_matrix),
-    colData = S4Vectors::DataFrame(count_meta)
-)
-res_deseq2 <- loo_sensitivity(
-    se_counts, ~ condition, engine = "deseq2",
-    assay_name = "counts", parallel = FALSE, fitType = "mean"
-)
-res_deseq2
-```
+By default the pooled per-sample scores use every non-intercept model term
+(here `conditionB` and `batchkit2`); the intercept depends on the
+parametrization and is excluded for all engines. Use `terms =` to choose
+other coefficients, for example `terms = "conditionB"` to score only the
+condition effect.
 
 The `shifts` table records, for every feature, model term, and left-out
-sample, the full-sample coefficient, the LOO coefficient, the raw shift
-(`delta`), the standardized deletion shift (`dfbetas`), full and LOO p-values,
-BH-adjusted q-values, within-term feature ranks, rank changes, and whether the
-feature's significance status flipped. A positive `rank_change` means the
+sample, the full-sample coefficient, the raw shift (`delta`), the
+standardized deletion shift (`std_shift`), full and leave-one-out p-values,
+BH-adjusted q-values, within-term feature ranks, rank changes, and whether
+the feature's significance status flipped. A positive `rank_change` means the
 feature moved to a numerically larger (weaker) rank after sample deletion:
 
 ```{r shifts}
 head(tidy(res, what = "shifts"))
 ```
 
-For ordinary linear models `dfbetas` coincides with classical DFBETAS; for
-other engines it is the analogous deletion-based standardized shift.
+### What `std_shift` is (and is not)
+
+`std_shift` is the standardized deletion shift
+$(\hat\beta - \hat\beta_{(i)}) / \widehat{se}_{(i)}$, where
+$\hat\beta_{(i)}$ and $\widehat{se}_{(i)}$ are the coefficient and standard
+error of the model refitted without sample $i$. It is computed in the same way
+for every engine, so scores are comparable across terms and engines.
+
+It is **not** the classical DFBETAS of Belsley, Kuh and Welsch
+(`stats::dfbetas()`), which divides by $s_{(i)}\sqrt{[(X^\top X)^{-1}]_{jj}}$
+computed from the *full* design. The two differ by a design-dependent factor
+even for ordinary linear models; for example, in a balanced two-group design
+with 12 samples `std_shift` is a constant multiple (about 0.95) of
+`stats::dfbetas()`. The conventional DFBETAS rule of thumb
+$2/\sqrt{n}$ therefore does not transfer exactly to `std_shift`. The
+`shift_cutoff` argument (default 1) sets the cutoff used to count features as
+shifted (`n_features_shifted`).
 
 ## Flag influential samples
 
@@ -142,18 +134,22 @@ res <- flag_influential(res, method = "topk", k = 2)
 res
 ```
 
-The planted sample S09 is recovered as the most influential sample:
+The planted sample `S09` is recovered as the most influential sample:
 
 ```{r topflags}
-flags <- tidy(res, what = "flags")
-flags[order(-flags$score), ]
+flags(res)[order(-flags(res)$score), ]
 ```
 
-Per-term influence scores show which model terms drive each sample's
-score:
+Results are returned as `DataFrame` objects through the accessors `flags()`,
+`shifts()`, `influenceScores()` and `failures()`. Per-term influence scores
+show which model terms drive each sample's score, and `addInfluence()` attaches
+the pooled scores and flag status to the `colData` of the original object so
+that they can be used with other Bioconductor tools:
 
 ```{r byterm}
 head(influence_by_term(res))
+se <- addInfluence(se, res)
+colData(se)[, c("condition", "loo_max_std_shift", "loo_flagged")]
 ```
 
 ## Profile flags against metadata
@@ -173,24 +169,312 @@ reasons rather than silently dropped.
 
 ## Plot
 
+The plot shows the metric that was used for flagging (here the default,
+`max_std_shift`); flagged samples are drawn in red.
+
 ```{r plot, fig.alt = "Bar plot of per-sample influence scores; the planted sample S09 stands out."}
 plot(res)
 ```
 
+# Worked example: RNA-seq with DESeq2 (airway)
+
+The `airway` dataset (Himes et al., 2014) contains RNA-seq counts from four
+human airway smooth muscle cell lines, each with one dexamethasone-treated and
+one untreated sample (eight samples in total). This is a paired design,
+`~ cell + dex`, so every sample is half of a pair: omitting a sample removes the
+within-cell-line contrast for its cell line, and the `dex` estimate must be
+carried by the remaining three pairs. This makes `airway` a good small example
+of how leave-one-out sensitivity can differ between samples even when the
+overall result looks clean.
+
+For speed we keep the 1,000 most highly expressed genes. The DESeq2 engine
+needs raw integer counts and a main-effect design.
+
+```{r airway-data, eval = has_deseq2_airway, message = FALSE}
+data("airway", package = "airway")
+airway$dex <- relevel(airway$dex, ref = "untrt")
+top <- order(rowMeans(assay(airway, "counts")), decreasing = TRUE)[1:1000]
+airway_sub <- airway[top, ]
+```
+
+```{r airway-loo, eval = has_deseq2_airway, message = FALSE}
+res_air <- loo_sensitivity(
+    airway_sub, ~ cell + dex, engine = "deseq2", assay_name = "counts",
+    parallel = FALSE, fitType = "mean"
+)
+res_air
+```
+
+Here `terms` was left at its default, so the pooled scores cover the three
+`cell` coefficients and the `dex` coefficient; the DESeq2 engine never
+returns an intercept. To score only the treatment effect, which is usually the
+quantity of interest in this design, use `terms = "dextrt"`:
+
+```{r airway-dex, eval = has_deseq2_airway, message = FALSE}
+res_dex <- loo_sensitivity(
+    airway_sub, ~ cell + dex, engine = "deseq2", assay_name = "counts",
+    terms = "dextrt", parallel = FALSE, fitType = "mean"
+)
+res_dex <- flag_influential(res_dex, method = "topk", k = 2)
+influenceScores(res_dex)
+```
+
+```{r airway-plot, eval = has_deseq2_airway, fig.alt = "Per-sample influence on the dexamethasone effect in airway."}
+plot(res_dex)
+```
+
+## How to read the output
+
+Each row of `influenceScores()` summarizes what happens to the `dex` results
+when one sample is left out:
+
+* `max_std_shift` is the largest absolute standardized shift of any gene for
+  the selected terms. A larger score means at least one gene's estimate moves
+  a lot relative to its uncertainty.
+* `n_features_shifted` counts genes whose absolute shift exceeds
+  `shift_cutoff`, so it separates a sample that moves a single gene from one
+  that moves many genes at once.
+* `n_sig_flips` counts gene-term pairs whose BH-adjusted significance (at
+  0.05) changes, in either direction, when the sample is left out. It uses
+  DESeq2 p-values computed with `cooksCutoff = FALSE` (see Limitations), so
+  genes with an outlying sample are not silently turned into `NA`.
+
+Lining the scores up with the sample metadata makes the pattern easier to see:
+
+```{r airway-cell, eval = has_deseq2_airway}
+inf <- as.data.frame(influenceScores(res_dex))
+m <- match(inf$sample, colnames(airway_sub))
+inf$cell <- airway_sub$cell[m]
+inf$dex <- airway_sub$dex[m]
+inf[, c("sample", "cell", "dex", "max_std_shift", "n_features_shifted",
+        "n_sig_flips")]
+```
+
+**What the airway result shows.** The two flagged samples, SRR1039516 and
+SRR1039517, are the untreated and the treated sample of the same cell line,
+N080611. Their `max_std_shift` is about 3.3, against 1.6 to 2.3 for the other
+six samples, and they also move many more genes by more than one standard
+error (148 and 146 genes, against 12 to 47 for the rest). The separation is
+modest: the top score is about 1.4 times the next-highest one. The finding is
+therefore not "one bad library" but that leaving out *either member of the
+N080611 pair* changes the estimated dexamethasone effect more than leaving
+out any other sample. Every leave-one-out fit removes one member of a pair, so
+the design affects all samples alike, and the higher scores for N080611 point
+to its data.
+
+`n_sig_flips` does not separate the samples here: it is 119 to 147 for all
+eight, meaning that with only seven samples left the significance call
+(q < 0.05) changes for roughly 12 to 15% of the 1,000 genes whichever sample is
+removed. This is a reminder that in a study this small no single sample is
+dispensable, and that this count is more informative in larger studies.
+
+The shift table holds every model term, so restrict it to the term of
+interest before looking at individual genes:
+
+```{r airway-shifts, eval = has_deseq2_airway}
+top_sample <- flags(res_dex)$sample[which.max(flags(res_dex)$score)]
+sh <- as.data.frame(shifts(res_dex))
+sh <- sh[sh$sample == top_sample & sh$term == "dextrt" &
+         !is.na(sh$std_shift), ]
+head(sh[order(-abs(sh$std_shift)),
+        c("feature", "beta", "delta", "std_shift", "q_full", "q_loo")])
+```
+
+For SRR1039517 the largest `dex` shift is for ENSG00000106366: its estimate
+(0.55 log2 fold change) moves by 0.33 when the sample is left out, a
+standardized shift of about 3.4. The gene is significant at q < 0.05 both with
+the sample (q = 0.043) and without it (q = 0.049), so a large shift here does
+not change the call. A flagged sample is a prompt to look at the data, not a
+verdict: follow up by checking library size and mapping quality for the
+flagged samples, whether they carry an unusual covariate value, and the
+gene-level shifts in `shifts()` (`delta`, `std_shift`, `q_full`, `q_loo`,
+`rank_full`, `rank_loo`).
+
+## Profiling the flags
+
+`profile_flags()` asks whether flagged samples differ systematically in
+metadata. With only eight samples this is illustrative of the mechanics rather
+than a powered test: we lower `min_cell_size` so that the four cell lines are
+not collapsed, and skip the adjusted model.
+
+```{r airway-profile, eval = has_deseq2_airway}
+res_dex <- profile_flags(res_dex, covariates = c("cell", "dex", "avgLength"),
+                         min_cell_size = 1, multivariable = FALSE)
+profiles(res_dex)
+```
+
+Because `cell` and `dex` are in the model, they are labeled `in_model`. An
+association between flagged status and an in-model variable is not
+surprising, whereas an association with a technical variable that is *not* in
+the model (such as sequencing depth, batch or read length) suggests that the
+influence may be technical.
+
+Here nothing is significant, as expected with eight samples. The flagged
+samples have average read lengths of 120 and 126, within the 87 to 126 range of
+the other samples (Wilcoxon p = 0.72), so there is no sign that the influence is
+technical. Both flagged samples share a cell line (Fisher p = 0.14, BH-adjusted
+0.42), which is the pattern already seen above, but four cell lines and eight
+samples give no power to test it. Treatment status is balanced between flagged
+and unflagged samples (p = 1). Nothing in these data suggests that either
+sample should be removed; the result says that the dexamethasone estimates
+depend somewhat more on the N080611 pair than on the others.
+
+# Worked example: microbiome data with TreeSummarizedExperiment
+
+Microbiome count tables are best handled as `TreeSummarizedExperiment`
+objects with the `mia` package, which `looOmics` accepts directly. If you
+have a `phyloseq` object, convert it first with `mia::convertFromPhyloseq()`.
+Counts are compositional, so a centered log-ratio transform with a
+pseudocount is a common choice; `loo_sensitivity()` applies it with
+`transform = "clr"` before fitting (the transform is applied once, to the
+assay, and the model is fitted with the `lm` engine).
+
+The `GlobalPatterns` dataset (Caporaso et al., 2011) shipped with `mia`
+contains 26 samples from nine environments. We compare faecal and ocean
+samples after removing rarely observed taxa:
+
+```{r gp-data, eval = has_mia, message = FALSE}
+data("GlobalPatterns", package = "mia")
+tse <- GlobalPatterns[, GlobalPatterns$SampleType %in% c("Feces", "Ocean")]
+colData(tse)$SampleType <- droplevels(factor(colData(tse)$SampleType))
+cnt <- assay(tse, "counts")
+tse <- tse[rowSums(cnt > 0) >= 4 & rowSums(cnt) >= 100, ]
+dim(tse)
+```
+
+```{r gp-loo, eval = has_mia, message = FALSE}
+res_gp <- loo_sensitivity(tse, ~ SampleType, assay_name = "counts",
+                          transform = "clr", parallel = FALSE)
+res_gp <- flag_influential(res_gp, method = "topk", k = 1)
+influenceScores(res_gp)
+```
+
+```{r gp-flags, eval = has_mia}
+flags(res_gp)
+```
+
+The dataset has four faecal and three ocean samples. The faecal sample
+M11Fcsw has the largest `max_std_shift` (about 18.3) and is flagged; the next
+highest is the other faecal sample M31Fcsw (about 10.0), and the remaining five
+samples score between 3.8 and 7.4. M11Fcsw does not stand out on the other
+scores: it shifts 75 taxa by more than one standard error, against 134 for the
+ocean sample NP3 and 104 for NP2, and `n_sig_flips` ranges from 77 to 145
+without singling it out. Its high score therefore comes from a small number of
+taxa with very large shifts rather than from a broad change in the contrast.
+Both observations are worth checking directly:
+
+```{r gp-follow, eval = has_mia}
+# taxa behind the largest shifts for the flagged sample
+sh <- as.data.frame(shifts(res_gp))
+sh <- sh[sh$sample == "M11Fcsw" & sh$term == "SampleTypeOcean" &
+         !is.na(sh$std_shift), ]
+head(sh[order(-abs(sh$std_shift)),
+        c("feature", "beta", "delta", "std_shift", "q_full", "q_loo")], 5)
+
+# sequencing depth per sample
+colSums(assay(tse, "counts"))
+```
+
+With only three or four samples per group, removing one sample changes the
+group mean noticeably for every sample, so these scores should be compared
+within the dataset rather than against a fixed rule. The columns `Primer` and
+`Final_Barcode` are unique to each sample, so they identify a library but
+cannot be tested as explanatory variables with `profile_flags()`. As in the
+RNA-seq example, a high-influence sample should be inspected (sequencing depth,
+sample metadata, the taxa behind the shifts) before any decision is made.
+
 # Relationship to existing Bioconductor tools
 
 `limma` and `DESeq2` provide established differential-expression modeling
-frameworks (Ritchie et al., 2015; Love et al., 2014). `looOmics` does not
-replace either package: it repeatedly refits these engines after omitting one
-sample at a time, then compares coefficients, standard errors, adjusted
-p-values, and within-term feature rankings. It also connects sample influence
-to biological and technical metadata. This provides an additional
-sensitivity-analysis layer around existing differential-analysis workflows.
+frameworks (Ritchie et al., 2015; Love et al., 2014), and both already offer
+ways of handling problematic samples. `looOmics` does not replace them; it
+asks a different question around them.
 
-For limma, users should supply appropriately normalized and log-transformed
-expression values. For DESeq2, users should supply raw integer counts. The
-package deliberately does not silently convert normalized or transformed
-values into counts.
+* **DESeq2 Cook's distances.** DESeq2 computes a per-gene, per-sample Cook's
+  distance (`assays(dds)[["cooks"]]`) to flag outlier *counts* and, with enough
+  replicates, replaces them automatically; `results()` additionally sets
+  p-values of flagged genes to `NA`. Cook's distance is a per-gene
+  diagnostic computed from a single fit. `looOmics` refits the whole pipeline
+  without the sample (re-estimating size factors and dispersions) and reports
+  the consequences across all genes together: shifted coefficients, changed
+  ranks and flipped significance calls, summarized per sample.
+* **limma `arrayWeights()` / `voomWithQualityWeights()`.** These estimate
+  sample-level quality weights that down-weight variable arrays or libraries
+  within a model, so they *mitigate* the influence of poor samples. `looOmics`
+  *measures* how much each sample matters to the conclusions, with or without
+  such weights, and can be used to decide whether down-weighting is warranted.
+* **Robust empirical Bayes (`eBayes(robust = TRUE)`).** This makes the
+  variance moderation robust to outlying *genes*, not to influential
+  *samples*. It can be requested through `...` for the `limma` and `voom`
+  engines (`robust = TRUE`), and `looOmics` then shows how sample influence
+  looks under the robust model.
+* **What `looOmics` adds.** A single, model-agnostic, per-sample summary of
+  influence on the *results* of the differential analysis (coefficients,
+  significance calls and feature rankings), identical in meaning across `lm`,
+  `glm`, `limma`, `voom`, `DESeq2` and custom engines, plus a way to relate
+  influence to sample metadata (`profile_flags()`) and to attach it back to
+  the data (`addInfluence()`). Use it as a sensitivity check after (or
+  alongside) the diagnostics above, especially in small studies where a single
+  sample can change the list of discoveries.
+
+For `limma`, supply appropriately normalized and log-transformed expression
+values. For `DESeq2` and `voom`, supply raw integer counts. The package
+deliberately does not silently convert normalized or transformed values into
+counts.
+
+## RNA-seq counts with limma-voom
+
+Applying the `limma` engine to raw counts is a common pitfall, because the
+mean–variance relationship of counts is ignored. For count data either use the
+`deseq2` engine or the `voom` engine, which recomputes the `voom` precision
+weights in every leave-one-out fit (library sizes are the column sums of the
+counts; no TMM normalization factors are applied). Alternatively, supply
+log-CPM values to the `limma` engine and pass `trend = TRUE` to model the
+mean–variance trend:
+
+```{r airway-voom, eval = has_limma_airway, message = FALSE}
+if (!exists("airway_sub")) {
+    data("airway", package = "airway")
+    airway$dex <- relevel(airway$dex, ref = "untrt")
+    airway_sub <- airway[order(rowMeans(assay(airway, "counts")),
+                               decreasing = TRUE)[1:1000], ]
+}
+res_voom <- loo_sensitivity(airway_sub, ~ cell + dex, engine = "voom",
+                            assay_name = "counts", terms = "dextrt",
+                            parallel = FALSE)
+influenceScores(res_voom)
+```
+
+# Limitations
+
+* **`std_shift` is not DFBETAS.** See above; it is a deletion-based
+  standardized shift, comparable across engines but not equal to
+  `stats::dfbetas()`.
+* **No blocking.** Blocking factors, random effects and
+  `limma::duplicateCorrelation()` are not supported, and passing `block =` is an
+  error rather than a silent no-op. If a pairing or batch factor belongs in the
+  model, include it as a fixed effect in the formula (as in the airway example).
+* **Missing values.** Missing values in the model variables are rejected with
+  an error. Remove or impute them first; samples are never dropped silently.
+* **DESeq2 designs.** The `deseq2` engine supports main-effect designs only.
+  Interaction designs such as `~ condition * group` fail with "Could not map
+  model-matrix term ..." because their coefficients cannot be mapped to a
+  single DESeq2 result.
+* **Cook's distance filtering in DESeq2.** `DESeq2::results()` sets p-values to
+  `NA` for genes with an outlying sample (Cook's cutoff). Those are precisely
+  the genes that an influential sample affects, so the `deseq2` engine uses
+  `cooksCutoff = FALSE` by default; pass `cooksCutoff = ` through `...` to
+  change this. Automatic outlier replacement inside `DESeq()` (for designs with
+  at least seven replicates) is not disabled; pass
+  `minReplicatesForReplace = Inf` to turn it off.
+* **Rank-deficient leave-one-out designs.** If dropping a sample makes the
+  design rank deficient, that refit is recorded in `failures()` and the sample
+  has no influence score; the run does not abort.
+* **Runtime and memory.** The cost is the number of samples times the cost of
+  one fit, plus a shift table with one row per feature, model term and sample.
+  For thousands of features and many samples, filter low-information features,
+  restrict the design to what is needed, and use a `future` plan (below).
+  DESeq2 and voom engines are the most expensive.
 
 # Parallel execution
 
@@ -204,6 +488,13 @@ future::plan(future::sequential)
 
 # References
 
+- Caporaso, J. G. et al. (2011). Global patterns of 16S rRNA diversity at a
+  depth of millions of sequences per sample. *PNAS*, 108 (Suppl 1),
+  4516–4522. [doi:10.1073/pnas.1000080107](https://doi.org/10.1073/pnas.1000080107).
+- Himes, B. E. et al. (2014). RNA-Seq transcriptome profiling identifies
+  CRISPLD2 as a glucocorticoid responsive gene that modulates cytokine
+  function in airway smooth muscle cells. *PLoS ONE*, 9(6), e99625.
+  [doi:10.1371/journal.pone.0099625](https://doi.org/10.1371/journal.pone.0099625).
 - Love, M. I., Huber, W., and Anders, S. (2014). Moderated estimation of
   fold change and dispersion for RNA-seq data with DESeq2. *Genome Biology*,
   15, 550. [doi:10.1186/s13059-014-0550-8](https://doi.org/10.1186/s13059-014-0550-8).

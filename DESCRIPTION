@@ -1,56 +1,63 @@
 Package: looOmics
 Type: Package
 Title: Leave-One-Out Sensitivity Analysis for Omics Differential Models
-Version: 0.99.3
-Authors@R: person("Tanay", "Belapurkar", email = "btanay041@gmail.com", role = c("aut", "cre"))
+Version: 0.99.4
+Authors@R: person("Tanay", "Belapurkar", email = "btanay041@gmail.com",
+    role = c("aut", "cre"), comment =c(ORCID="0009-0000-9468-0542"))
 Description: Performs sample-wise leave-one-out sensitivity analysis for
-    differential models on high-dimensional omics data. Quantifies changes in
-    feature-level coefficients, standard errors, statistical significance, and
-    within-term feature rankings after individual samples are omitted; flags
-    influential samples; and evaluates associations between influence and
-    biological or technical sample metadata. Supports linear and generalized
-    linear models, limma, and DESeq2, with optional Bioconductor data adapters
-    and future-based parallel execution.
+    differential models on high-dimensional omics data stored in
+    SummarizedExperiment (including TreeSummarizedExperiment) objects.
+    Quantifies changes in feature-level coefficients, standard errors,
+    statistical significance, and within-term feature rankings after
+    individual samples are omitted; flags influential samples; and evaluates
+    associations between influence and biological or technical sample
+    metadata. Supports linear and generalized linear models, limma, limma
+    with voom, and DESeq2, with future-based parallel execution.
 License: MIT + file LICENSE
 Encoding: UTF-8
+Depends: R (>= 4.4.0)
+Imports:
+    broom,
+    digest,
+    future (>= 1.33.0),
+    future.apply (>= 1.11.0),
+    generics,
+    ggplot2,
+    methods,
+    S4Vectors,
+    stats,
+    SummarizedExperiment,
+    tibble,
+    withr
+Suggests:
+    airway,
+    BiocStyle,
+    DESeq2,
+    knitr,
+    limma,
+    mia,
+    pkgload,
+    rmarkdown,
+    testthat (>= 3.0.0),
+    TreeSummarizedExperiment
+Config/testthat/edition: 3
+VignetteBuilder: knitr
+biocViews: Software, Regression, Sequencing, Transcriptomics,
+    GeneExpression, DifferentialExpression, RNASeq, Microbiome,
+    QualityControl, StatisticalMethod
+Config/roxygen2/version: 8.1.0
+URL: https://github.com/btanay041/looOmics
+BugReports: https://github.com/btanay041/looOmics/issues
 Collate:
-    'generics.R'
-    'class-OmicsInput.R'
     'class-LOOResult.R'
     'accessors.R'
-    'adapters.R'
     'engines.R'
     'flag.R'
     'influence.R'
     'loo-core.R'
+    'looOmics-package.R'
     'plot.R'
     'profile.R'
-Depends: R (>= 4.3.0)
-Imports:
-    methods,
-    stats,
-    SummarizedExperiment,
-    withr,
-    future (>= 1.33.0),
-    future.apply (>= 1.11.0),
-    ggplot2,
-    broom,
-    digest,
-    tibble
-Suggests:
-    testthat (>= 3.0.0),
-    knitr,
-    rmarkdown,
-    Biobase,
-    phyloseq,
-    limma,
-    DESeq2,
-    BiocStyle,
-    S4Vectors
-Config/testthat/edition: 3
-VignetteBuilder: knitr
-biocViews: DifferentialExpression, RNASeq, Microbiome, QualityControl,
-    StatisticalMethod
-Config/roxygen2/version: 8.1.0
-URL: https://github.com/btanay041/looOmics
-BugReports: https://github.com/btanay041/looOmics/issues
+    'reexports.R'
+    'simulate.R'
+    'utils.R'

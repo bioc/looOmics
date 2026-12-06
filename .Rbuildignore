@@ -1,0 +1,12 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.git$
+^\.gitignore$
+^\.Rhistory$
+^\.RData$
+^doc$
+^Meta$
+^.*\.Rcheck$
+^.*\.BiocCheck$
+^MANIFEST\.txt$
+^README\.Rmd$

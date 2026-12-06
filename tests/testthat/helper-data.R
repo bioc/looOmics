@@ -21,8 +21,15 @@ make_sim_data <- function() {
     list(assay = mat, col_data = col_data)
 }
 
+# Build a SummarizedExperiment from make_sim_data() output
+make_se <- function(d, assay_name = "expr") {
+    assays <- stats::setNames(list(d$assay), assay_name)
+    SummarizedExperiment::SummarizedExperiment(
+        assays = assays,
+        colData = S4Vectors::DataFrame(d$col_data))
+}
+
 make_sim_res <- function() {
     d <- make_sim_data()
-    loo_sensitivity(d$assay, ~ condition, col_data = d$col_data,
-                    parallel = FALSE)
+    loo_sensitivity(make_se(d), ~ condition, parallel = FALSE)
 }

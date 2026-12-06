@@ -1,3 +1,90 @@
+# looOmics 0.99.4
+
+Changes made in response to the Bioconductor package review.
+
+## Breaking changes
+
+- `SummarizedExperiment` (including `TreeSummarizedExperiment`) is now the
+  only input class. The `OmicsInput` class, `as_omics_input()` and the
+  matrix/data.frame/ExpressionSet/phyloseq adapters were removed. Convert with
+  `SummarizedExperiment()`, `as(eset, "SummarizedExperiment")` or
+  `mia::convertFromPhyloseq()`. `loo_sensitivity()` now takes `assay_name`,
+  `transform` and `pseudocount` directly and performs the input checks.
+- `engine = "auto"` was removed; the default engine is `"lm"`.
+- The shift-table column `dfbetas` is renamed `std_shift` and the influence
+  score `max_dfbetas` is renamed `max_std_shift` (`max_abs_shift` in
+  `influence_by_term()` is now `max_std_shift`). The quantity is the
+  deletion-based standardized shift `(beta - beta_(i)) / se_(i)`, which is not
+  classical DFBETAS; documentation corrected.
+- Pooled influence scores, flags, the per-term table and `summary()` now
+  exclude the intercept for all engines by default; choose terms with the new
+  `terms` argument.
+- The unused `block` argument was removed from `run_engine()` and engines;
+  supplying `block` to `loo_sensitivity()` is now an error. `run_engine()` now
+  takes an `engine` argument and dispatches on `SummarizedExperiment`.
+
+## New features
+
+- Accessors `flags()`, `shifts()`, `influenceScores()`, `failures()`
+  (returning `DataFrame`s) and `addInfluence()` to attach per-sample influence
+  to `colData`.
+- `voom` engine; `unregister_engine()` and `list_engines()`;
+  `simulate_loo_data()` for examples.
+- `shift_cutoff` argument for `n_features_shifted`; `cooksCutoff` argument
+  for the DESeq2 engine.
+- `autoplot()` plots the metric used for flagging and forwards `...` to the
+  ggplot2 layer.
+- Vignette: installation section, real-data examples (airway with DESeq2,
+  GlobalPatterns with TreeSummarizedExperiment), limitations, and expanded
+  comparison with existing Bioconductor tools.
+
+## Bug fixes
+
+- Missing values in model variables, or variables absent from `colData`, now
+  give an informative error instead of a design/assay mismatch.
+- DESeq2 engine defaults to `cooksCutoff = FALSE` so outlier genes keep their
+  p-values; interaction-design limitation documented.
+- `n_features_shifted` no longer counts an `NA` feature when shifts are `NA`.
+- `diagnostics$runtime` now stores elapsed seconds (timestamp in
+  `diagnostics$timestamp`).
+- `LOOResult` validity compares full dimensions of `loo_betas` and `loo_se`.
+- Removed the local `%||%`, all uses of `suppressWarnings()`, and the
+  redundant `requireNamespace()` check for SummarizedExperiment.
+- NAMESPACE and man pages are generated with roxygen2; `Meta/`, `doc/` and
+  other build artifacts removed from the repository.
+
+## Packaging
+
+- `DESCRIPTION`: added the author's ORCID iD, added the biocViews `Software`,
+  `Regression`, `Sequencing`, `Transcriptomics` and `GeneExpression`, raised
+  the R requirement to `R (>= 4.4.0)`, and updated the description and
+  dependencies (`Biobase` and `phyloseq` removed; `S4Vectors`, `generics`,
+  `mia`, `TreeSummarizedExperiment` and `airway` added).
+- `LICENSE`: copyright holder set back to the author's name.
+- Added `.gitignore` and `.Rbuildignore`. The `Meta/` and `doc/` build
+  artifacts, present in the repository up to 0.99.3, were removed.
+
+# looOmics 0.99.3
+
+- Added a `show()` method for the `OmicsInput` class, printing a compact
+  summary of the assay dimensions, feature and sample metadata columns,
+  engine, transform, source class and model formula, together with its help
+  page. (The class was removed again in 0.99.4.)
+
+# looOmics 0.99.2
+
+- Documented the `i` and `withDimnames` arguments of the `assay()` method for
+  `OmicsInput`, which were missing from its help page.
+- Removed the duplicated `coef,LOOResult-method` alias from
+  `LOOResult-methods.Rd`; the alias is documented in its own help page.
+
+# looOmics 0.99.1
+
+- Added `URL` and `BugReports` fields to `DESCRIPTION`.
+- Changed the copyright holder in `LICENSE` from the author's name to
+  "looOmics authors" (restored to the author's name in 0.99.4).
+- Removed the stray `looOmics.BiocCheck` output folder from the repository.
+
 # looOmics 0.99.0
 
 Bioconductor pre-submission development version.

@@ -1,7 +1,5 @@
 # Metadata profiling --------------------------------------------------------
 
-`%||%` <- function(x, y) if (is.null(x)) y else x
-
 # Collapse rare factor levels while retaining a usable reference level.
 .prepare_covariate <- function(v, name, min_cell_size) {
   if (is.numeric(v)) return(v)
@@ -51,17 +49,9 @@
 #'
 #' @return The input object with a \code{FlagProfile} in its profiles slot.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(
-#'   condition = factor(rep(c("A", "B"), each = 6)),
-#'   batch = factor(rep(c("batch1", "batch2"), 6)),
-#'   age = seq(40, 62, length.out = 12),
-#'   row.names = samples
-#' )
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' SummarizedExperiment::colData(se)$age <- seq(40, 62, length.out = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' res <- flag_influential(res, method = "topk", k = 3)
 #' res <- profile_flags(res, covariates = c("batch", "age"),
 #'                      multivariable = FALSE)
@@ -86,8 +76,10 @@ profile_flags <- function(object, covariates = NULL, model_covariates = NULL,
   meta <- object@diagnostics$col_data
   if (is.null(meta))
     stop("Sample metadata are not available on this result object.", call. = FALSE)
-  if (is.null(model_covariates))
-    model_covariates <- object@diagnostics$model_variables %||% character()
+  if (is.null(model_covariates)) {
+    model_covariates <- object@diagnostics$model_variables
+    if (is.null(model_covariates)) model_covariates <- character()
+  }
   if (!is.character(model_covariates))
     stop("'model_covariates' must be a character vector.", call. = FALSE)
   if (is.null(covariates)) covariates <- names(meta)
@@ -139,14 +131,17 @@ profile_flags <- function(object, covariates = NULL, model_covariates = NULL,
         dropped <- .drop(dropped, cv, "covariate has no variation")
         next
       }
-      wt <- tryCatch(suppressWarnings(stats::wilcox.test(v ~ fl_v)),
-                     error = function(e) NULL)
+      # Ties make the exact Wilcoxon p-value unavailable (and warn), so
+      # request the normal approximation explicitly in that case.
+      wt <- tryCatch(
+        stats::wilcox.test(v ~ fl_v,
+                           exact = if (anyDuplicated(v)) FALSE else NULL),
+        error = function(e) NULL)
       if (is.null(wt)) {
         dropped <- .drop(dropped, cv, "Wilcoxon test could not be computed")
         next
       }
-      eff <- suppressWarnings(stats::cor(v, as.numeric(fl_v),
-                                         method = "spearman"))
+      eff <- stats::cor(v, as.numeric(fl_v), method = "spearman")
       rows[[cv]] <- data.frame(
         covariate = cv, type = "continuous", test = "wilcox",
         statistic = unname(wt$statistic), p_value = wt$p.value,
@@ -164,19 +159,19 @@ profile_flags <- function(object, covariates = NULL, model_covariates = NULL,
         dropped <- .drop(dropped, cv, "contingency table has fewer than two levels in a dimension")
         next
       }
-      expected <- tryCatch(suppressWarnings(stats::chisq.test(tab)$expected),
-                           error = function(e) NULL)
-      use_fisher <- is.null(expected) || any(expected < 5)
+      # Expected counts computed directly (chisq.test() would warn when
+      # they are small).
+      expected <- outer(rowSums(tab), colSums(tab)) / sum(tab)
+      use_fisher <- any(!is.finite(expected)) || any(expected < 5)
       tst <- if (use_fisher) {
         withr::with_seed(as.integer(seed),
-                         suppressWarnings(stats::fisher.test(
-                           tab, simulate.p.value = TRUE, B = as.integer(fisher_B))))
-      } else suppressWarnings(stats::chisq.test(tab))
-      cramers_v <- tryCatch({
-        chi <- suppressWarnings(stats::chisq.test(tab, correct = FALSE))
-        sqrt(as.numeric(chi$statistic) /
-               (sum(tab) * (min(dim(tab)) - 1)))
-      }, error = function(e) NA_real_)
+                         stats::fisher.test(
+                           tab, simulate.p.value = TRUE, B = as.integer(fisher_B)))
+      } else stats::chisq.test(tab)
+      cramers_v <- if (any(expected <= 0)) NA_real_ else {
+        chi_stat <- sum((tab - expected)^2 / expected)
+        sqrt(chi_stat / (sum(tab) * (min(dim(tab)) - 1)))
+      }
       rows[[cv]] <- data.frame(
         covariate = cv, type = "categorical",
         test = if (use_fisher) "fisher_simulated" else "chisq",
@@ -317,16 +312,8 @@ profile_flags <- function(object, covariates = NULL, model_covariates = NULL,
 #' @param ... Additional arguments (currently unused).
 #' @return The input \code{FlagProfile} object, invisibly.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(
-#'   condition = factor(rep(c("A", "B"), each = 6)),
-#'   batch = factor(rep(c("batch1", "batch2"), 6)),
-#'   row.names = samples
-#' )
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' res <- flag_influential(res, method = "topk", k = 3)
 #' res <- profile_flags(res, multivariable = FALSE)
 #' print(profiles(res))

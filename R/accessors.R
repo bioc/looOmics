@@ -1,5 +1,6 @@
-#' @include generics.R class-LOOResult.R class-OmicsInput.R
+#' @include class-LOOResult.R
 NULL
+
 # Accessors, coercion, printing ---------------------------------------------
 
 #' Standard methods for LOOResult objects
@@ -7,140 +8,155 @@ NULL
 #' The methods provide compact display, per-term shift summaries, and access
 #' to the full-sample coefficient table.
 #'
+#' @param object A \code{\linkS4class{LOOResult}}.
+#' @param ... Unused.
 #' @name LOOResult-methods
 #' @rdname LOOResult-methods
 #' @return \code{show()} prints a summary and returns invisibly; \code{summary()}
 #'   returns a data.frame of per-term shift summaries; \code{coef()} returns
 #'   the full-sample coefficient data.frame.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(8))
-#' x <- matrix(rnorm(10 * 8), nrow = 10,
-#'             dimnames = list(paste0("gene", 1:10), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 4)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 8)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' show(res)
-#' head(summary(res))
+#' summary(res)
 #' head(coef(res))
 NULL
 
+#' @rdname LOOResult-methods
 #' @export
 setMethod("show", "LOOResult", function(object) {
-  cat("LOOResult (engine: ", object@engine, ")\n", sep = "")
-  cat("  features:", object@diagnostics$n_features,
-      "| samples:", object@diagnostics$n_samples,
-      "| terms:", paste(object@diagnostics$terms, collapse = ", "), "\n")
-  if (nrow(object@failures) > 0)
-    cat("  failed LOO refits:", nrow(object@failures), "\n")
-  fl <- object@flags
-  if (nrow(fl) > 0) {
-    cat("  flagged influential samples:", sum(fl$flagged), "/",
-        nrow(fl), " (", fl$method[1], ")\n", sep = "")
-  } else cat("  flags: not computed (see flag_influential())\n")
-  pr <- object@profiles
-  if (length(pr) > 0) cat("  profiles: computed (see profiles())\n")
-  else cat("  profiles: not computed (see profile_flags())\n")
-  invisible(NULL)
+    cat("LOOResult (engine: ", object@engine, ")\n", sep = "")
+    cat("  features:", object@diagnostics$n_features,
+        "| samples:", object@diagnostics$n_samples,
+        "| terms:", paste(object@diagnostics$terms, collapse = ", "), "\n")
+    cat("  terms used for influence scores:",
+        paste(object@diagnostics$influence_terms, collapse = ", "), "\n")
+    if (nrow(object@failures) > 0)
+        cat("  failed LOO refits:", nrow(object@failures), "\n")
+    fl <- object@flags
+    if (nrow(fl) > 0) {
+        cat("  flagged influential samples: ", sum(fl$flagged), "/",
+            nrow(fl), " (", fl$method[1], " on ", fl$metric[1], ")\n", sep = "")
+    } else cat("  flags: not computed (see flag_influential())\n")
+    pr <- object@profiles
+    if (length(pr) > 0) {
+        cat("  profiles: computed (see profiles())\n")
+    } else {
+        cat("  profiles: not computed (see profile_flags())\n")
+    }
+    invisible(NULL)
 })
-#' Display an OmicsInput object
-#'
-#' Prints a compact summary of the assay dimensions, metadata,
-#' engine, transformation, and input provenance.
-#'
-#' @param object An \code{\linkS4class{OmicsInput}} object.
-#' @return Prints a summary and returns invisibly.
-#' @export
-setMethod("show", "OmicsInput", function(object) {
-  cat("OmicsInput\n")
-  
-  cat("  assay:", nrow(object@assay), "features x",
-      ncol(object@assay), "samples\n")
-  
-  cat("  feature metadata:", ncol(object@row_data), "columns\n")
-  
-  cat("  sample metadata:", ncol(object@col_data), "columns\n")
-  
-  cat("  engine:", object@engine, "\n")
-  
-  transform <- if (nzchar(object@transform)) {
-    object@transform
-  } else {
-    "none"
-  }
-  cat("  transform:", transform, "\n")
-  
-  cat("  source class:", object@data_class, "\n")
-  
-  if (nzchar(object@formula)) {
-    cat("  formula:", object@formula, "\n")
-  }
-  
-  invisible(NULL)
-})
+
+#' @rdname LOOResult-methods
 #' @export
 setMethod("summary", "LOOResult", function(object, ...) {
-  s <- object@shifts[!object@shifts$error, , drop = FALSE]
-  agg <- if (nrow(s) == 0L) {
-    data.frame(term = character(), abs_dfbetas.median = numeric(),
-               abs_dfbetas.max = numeric(), stringsAsFactors = FALSE)
-  } else {
-    stats::aggregate(cbind(abs_dfbetas = abs(s$dfbetas)) ~ term,
-                     data = s, FUN = function(z)
-                       c(median = stats::median(z, na.rm = TRUE),
-                         max = max(z, na.rm = TRUE)))
-  }
-  structure(agg, class = c("summary.LOOResult", "data.frame"))
+    s <- object@shifts[!object@shifts$error, , drop = FALSE]
+    keep <- object@diagnostics$influence_terms
+    if (!is.null(keep)) s <- s[s$term %in% keep, , drop = FALSE]
+    agg <- if (nrow(s) == 0L) {
+        data.frame(term = character(), abs_std_shift.median = numeric(),
+                   abs_std_shift.max = numeric(), stringsAsFactors = FALSE)
+    } else {
+        stats::aggregate(cbind(abs_std_shift = abs(s$std_shift)) ~ term,
+                         data = s, na.action = stats::na.pass,
+                         FUN = function(z)
+                             c(median = stats::median(z, na.rm = TRUE),
+                               max = max(z, na.rm = TRUE)))
+    }
+    structure(agg, class = c("summary.LOOResult", "data.frame"))
 })
 
 #' @export
 print.summary.LOOResult <- function(x, ...) {
-  if (nrow(x) == 0L) {
-    cat("No successful LOO fits.\n")
-  } else {
-    cat("Per-term shift summary (|DFBETAS|):\n")
-    print.data.frame(x, row.names = FALSE)
-  }
-  invisible(x)
+    if (nrow(x) == 0L) {
+        cat("No successful LOO fits.\n")
+    } else {
+        cat("Per-term shift summary (|standardized shift|):\n")
+        print.data.frame(x, row.names = FALSE)
+    }
+    invisible(x)
 }
 
-#' Extract the assay matrix from an OmicsInput
-#'
-#' @param x An \code{\linkS4class{OmicsInput}}.
-#' @param i Missing. The OmicsInput contains a single assay, so no index
-#'   is required.
-#' @param withDimnames Logical. Included for compatibility with the
-#'   \code{assay} generic. The stored assay's dimnames are preserved.
-#' @param ... Unused.
-#' @return The numeric assay matrix (features in rows and samples in columns).
-#' @examples
-#' mat <- matrix(1:12, 3, 4,
-#'               dimnames = list(paste0("f", 1:3), paste0("S", 1:4)))
-#' cd <- data.frame(group = factor(c("A", "A", "B", "B")),
-#'                  row.names = colnames(mat))
-#' input <- as_omics_input(mat, ~ group, col_data = cd)
-#' assay(input)
-#' @export
-setMethod("assay", c(x = "OmicsInput", i = "missing"),
-          function(x, i, withDimnames = TRUE, ...) x@assay)
-
-#' Extract coefficients from a LOOResult
-#'
-#' @param object A \code{\linkS4class{LOOResult}}.
-#' @param ... Unused.
-#' @return A data.frame of full-sample feature-level coefficients, standard
-#'   errors, p-values, and model terms.
-#' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(8))
-#' x <- matrix(rnorm(10 * 8), nrow = 10,
-#'             dimnames = list(paste0("gene", 1:10), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 4)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
-#' head(coef(res))
+#' @rdname LOOResult-methods
 #' @export
 setMethod("coef", "LOOResult", function(object, ...) object@coefficients)
+
+#' Accessors for LOOResult objects
+#'
+#' Extract the main result tables of a \code{\linkS4class{LOOResult}} as
+#' \code{\link[S4Vectors]{DataFrame}} objects, so that they can be used with
+#' other Bioconductor tools without reaching into slots.
+#'
+#' \describe{
+#'   \item{\code{flags()}}{Per-sample flags produced by
+#'     \code{\link{flag_influential}} (columns \code{sample}, \code{score},
+#'     \code{metric}, \code{method}, \code{flagged}); zero rows if flags have
+#'     not been computed.}
+#'   \item{\code{shifts()}}{Long table of feature-, term- and sample-level
+#'     shifts (columns include \code{delta}, \code{std_shift}, full and
+#'     leave-one-out p-values, q-values and ranks, and \code{sig_flip}).}
+#'   \item{\code{influenceScores()}}{Per-sample pooled influence scores
+#'     (\code{max_std_shift}, \code{median_abs_delta}, \code{n_sig_flips},
+#'     \code{n_features_shifted}).}
+#'   \item{\code{failures()}}{Samples whose leave-one-out refit failed, with
+#'     the error message.}
+#' }
+#'
+#' @param object A \code{\linkS4class{LOOResult}}.
+#' @return A \code{\link[S4Vectors]{DataFrame}}.
+#' @name LOOResult-accessors
+#' @rdname LOOResult-accessors
+#' @aliases flags shifts influenceScores failures
+#' @examples
+#' se <- simulate_loo_data(n_features = 20, n_samples = 8)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
+#' res <- flag_influential(res, method = "topk", k = 2)
+#' flags(res)
+#' influenceScores(res)
+#' head(shifts(res))
+#' failures(res)
+NULL
+
+#' @rdname LOOResult-accessors
+#' @export
+setGeneric("flags", function(object) standardGeneric("flags"))
+
+#' @rdname LOOResult-accessors
+#' @export
+setGeneric("shifts", function(object) standardGeneric("shifts"))
+
+#' @rdname LOOResult-accessors
+#' @export
+setGeneric("influenceScores", function(object) standardGeneric("influenceScores"))
+
+#' @rdname LOOResult-accessors
+#' @export
+setGeneric("failures", function(object) standardGeneric("failures"))
+
+#' @rdname LOOResult-accessors
+#' @export
+setMethod("flags", "LOOResult", function(object) {
+    S4Vectors::DataFrame(object@flags, check.names = FALSE)
+})
+
+#' @rdname LOOResult-accessors
+#' @export
+setMethod("shifts", "LOOResult", function(object) {
+    S4Vectors::DataFrame(object@shifts, check.names = FALSE)
+})
+
+#' @rdname LOOResult-accessors
+#' @export
+setMethod("influenceScores", "LOOResult", function(object) {
+    S4Vectors::DataFrame(object@influence, check.names = FALSE)
+})
+
+#' @rdname LOOResult-accessors
+#' @export
+setMethod("failures", "LOOResult", function(object) {
+    S4Vectors::DataFrame(object@failures, check.names = FALSE)
+})
 
 #' Tidy a LOOResult into a tibble
 #'
@@ -149,20 +165,15 @@ setMethod("coef", "LOOResult", function(object, ...) object@coefficients)
 #' @param ... Unused.
 #' @return A tibble containing the requested shifts, influence scores, or flags.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 6)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' head(tidy(res, what = "influence"))
 #' @export
 tidy.LOOResult <- function(x, what = c("shifts", "influence", "flags"), ...) {
-  what <- match.arg(what)
-  out <- switch(what,
-                shifts = x@shifts, influence = x@influence, flags = x@flags)
-  tibble::as_tibble(out)
+    what <- match.arg(what)
+    out <- switch(what,
+                  shifts = x@shifts, influence = x@influence, flags = x@flags)
+    tibble::as_tibble(out)
 }
 
 #' @export
@@ -174,14 +185,8 @@ as.data.frame.LOOResult <- function(x, ...) x@shifts
 #' @return The \code{FlagProfile} produced by \code{profile_flags()}, or
 #'   \code{NULL} if metadata profiling has not been run.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 6)),
-#'                  batch = factor(rep(c("batch1", "batch2"), 6)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' res <- flag_influential(res, method = "topk", k = 3)
 #' res <- profile_flags(res, multivariable = FALSE)
 #' profiles(res)
@@ -191,19 +196,66 @@ profiles <- function(object) object@profiles$profile
 #' Per-term influence scores
 #'
 #' Returns the per-sample influence aggregates computed separately for each
-#' model term. The overall \code{influence} slot pools all terms; this
-#' accessor shows which model terms drive a sample's score.
+#' model term that enters the pooled influence scores (by default every
+#' non-intercept term; see the \code{terms} argument of
+#' \code{\link{loo_sensitivity}}). The pooled \code{\link{influenceScores}}
+#' combine these terms; this accessor shows which model terms drive a
+#' sample's score.
 #'
 #' @param object A \code{\linkS4class{LOOResult}}.
-#' @return A data.frame with columns term, sample, max_abs_shift, n_sig_flips.
+#' @return A data.frame with columns term, sample, max_std_shift, n_sig_flips.
 #' @examples
-#' set.seed(1)
-#' samples <- paste0("S", seq_len(12))
-#' x <- matrix(rnorm(20 * 12), nrow = 20,
-#'             dimnames = list(paste0("gene", 1:20), samples))
-#' cd <- data.frame(condition = factor(rep(c("A", "B"), each = 6)),
-#'                  row.names = samples)
-#' res <- loo_sensitivity(x, ~ condition, col_data = cd, parallel = FALSE)
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
 #' head(influence_by_term(res))
 #' @export
 influence_by_term <- function(object) object@diagnostics$influence_by_term
+
+#' Attach per-sample influence scores to a SummarizedExperiment
+#'
+#' Adds the pooled influence scores (and the flag status, if
+#' \code{\link{flag_influential}} has been run) of a
+#' \code{\linkS4class{LOOResult}} to the \code{colData} of the input object,
+#' so that influence can be used for plotting, subsetting and modelling with
+#' other Bioconductor tools.
+#'
+#' @param x The \code{\link[SummarizedExperiment]{SummarizedExperiment}} that
+#'   was analysed (sample names must match those in \code{res}).
+#' @param res A \code{\linkS4class{LOOResult}}.
+#' @param prefix Prefix for the new \code{colData} column names. Default
+#'   \code{"loo_"}.
+#'
+#' @return \code{x} with extra \code{colData} columns \code{<prefix>max_std_shift},
+#'   \code{<prefix>median_abs_delta}, \code{<prefix>n_sig_flips},
+#'   \code{<prefix>n_features_shifted} and, if flags are available,
+#'   \code{<prefix>flagged}. Samples without a result (failed refits) get
+#'   \code{NA}.
+#' @examples
+#' se <- simulate_loo_data(n_features = 20, n_samples = 12)
+#' res <- loo_sensitivity(se, ~ condition, parallel = FALSE)
+#' res <- flag_influential(res, method = "topk", k = 2)
+#' se <- addInfluence(se, res)
+#' SummarizedExperiment::colData(se)
+#' @export
+addInfluence <- function(x, res, prefix = "loo_") {
+    if (!is(x, "SummarizedExperiment"))
+        stop("'x' must be a SummarizedExperiment.", call. = FALSE)
+    if (!is(res, "LOOResult"))
+        stop("'res' must be a LOOResult.", call. = FALSE)
+    if (!is.character(prefix) || length(prefix) != 1L || is.na(prefix))
+        stop("'prefix' must be a single string.", call. = FALSE)
+    if (is.null(colnames(x)) || !all(colnames(x) %in% res@influence$sample))
+        stop("Sample names of 'x' do not match the samples in 'res'.",
+             call. = FALSE)
+    inf <- res@influence
+    idx <- match(colnames(x), inf$sample)
+    cd <- SummarizedExperiment::colData(x)
+    for (nm in c("max_std_shift", "median_abs_delta", "n_sig_flips",
+                 "n_features_shifted"))
+        cd[[paste0(prefix, nm)]] <- inf[[nm]][idx]
+    if (nrow(res@flags) > 0L)
+        cd[[paste0(prefix, "flagged")]] <-
+            res@flags$flagged[match(colnames(x), res@flags$sample)]
+    SummarizedExperiment::colData(x) <- cd
+    x
+}
