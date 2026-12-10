@@ -26,56 +26,56 @@ NULL
 #' @rdname LOOResult-methods
 #' @export
 setMethod("show", "LOOResult", function(object) {
-    cat("LOOResult (engine: ", object@engine, ")\n", sep = "")
-    cat("  features:", object@diagnostics$n_features,
-        "| samples:", object@diagnostics$n_samples,
-        "| terms:", paste(object@diagnostics$terms, collapse = ", "), "\n")
-    cat("  terms used for influence scores:",
-        paste(object@diagnostics$influence_terms, collapse = ", "), "\n")
-    if (nrow(object@failures) > 0)
-        cat("  failed LOO refits:", nrow(object@failures), "\n")
-    fl <- object@flags
-    if (nrow(fl) > 0) {
-        cat("  flagged influential samples: ", sum(fl$flagged), "/",
-            nrow(fl), " (", fl$method[1], " on ", fl$metric[1], ")\n", sep = "")
-    } else cat("  flags: not computed (see flag_influential())\n")
-    pr <- object@profiles
-    if (length(pr) > 0) {
-        cat("  profiles: computed (see profiles())\n")
-    } else {
-        cat("  profiles: not computed (see profile_flags())\n")
-    }
-    invisible(NULL)
+  cat("LOOResult (engine: ", object@engine, ")\n", sep = "")
+  cat("  features:", object@diagnostics$n_features,
+      "| samples:", object@diagnostics$n_samples,
+      "| terms:", paste(object@diagnostics$terms, collapse = ", "), "\n")
+  cat("  terms used for influence scores:",
+      paste(object@diagnostics$influence_terms, collapse = ", "), "\n")
+  if (nrow(object@failures) > 0)
+    cat("  failed LOO refits:", nrow(object@failures), "\n")
+  fl <- object@flags
+  if (nrow(fl) > 0) {
+    cat("  flagged influential samples: ", sum(fl$flagged), "/",
+        nrow(fl), " (", fl$method[1], " on ", fl$metric[1], ")\n", sep = "")
+  } else cat("  flags: not computed (see flag_influential())\n")
+  pr <- object@profiles
+  if (length(pr) > 0) {
+    cat("  profiles: computed (see profiles())\n")
+  } else {
+    cat("  profiles: not computed (see profile_flags())\n")
+  }
+  invisible(NULL)
 })
 
 #' @rdname LOOResult-methods
 #' @export
 setMethod("summary", "LOOResult", function(object, ...) {
-    s <- object@shifts[!object@shifts$error, , drop = FALSE]
-    keep <- object@diagnostics$influence_terms
-    if (!is.null(keep)) s <- s[s$term %in% keep, , drop = FALSE]
-    agg <- if (nrow(s) == 0L) {
-        data.frame(term = character(), abs_std_shift.median = numeric(),
-                   abs_std_shift.max = numeric(), stringsAsFactors = FALSE)
-    } else {
-        stats::aggregate(cbind(abs_std_shift = abs(s$std_shift)) ~ term,
-                         data = s, na.action = stats::na.pass,
-                         FUN = function(z)
-                             c(median = stats::median(z, na.rm = TRUE),
-                               max = max(z, na.rm = TRUE)))
-    }
-    structure(agg, class = c("summary.LOOResult", "data.frame"))
+  s <- object@shifts[!object@shifts$error, , drop = FALSE]
+  keep <- object@diagnostics$influence_terms
+  if (!is.null(keep)) s <- s[s$term %in% keep, , drop = FALSE]
+  agg <- if (nrow(s) == 0L) {
+    data.frame(term = character(), abs_std_shift.median = numeric(),
+               abs_std_shift.max = numeric(), stringsAsFactors = FALSE)
+  } else {
+    stats::aggregate(cbind(abs_std_shift = abs(s$std_shift)) ~ term,
+                     data = s, na.action = stats::na.pass,
+                     FUN = function(z)
+                       c(median = stats::median(z, na.rm = TRUE),
+                         max = max(z, na.rm = TRUE)))
+  }
+  structure(agg, class = c("summary.LOOResult", "data.frame"))
 })
 
 #' @export
 print.summary.LOOResult <- function(x, ...) {
-    if (nrow(x) == 0L) {
-        cat("No successful LOO fits.\n")
-    } else {
-        cat("Per-term shift summary (|standardized shift|):\n")
-        print.data.frame(x, row.names = FALSE)
-    }
-    invisible(x)
+  if (nrow(x) == 0L) {
+    cat("No successful LOO fits.\n")
+  } else {
+    cat("Per-term shift summary (|standardized shift|):\n")
+    print.data.frame(x, row.names = FALSE)
+  }
+  invisible(x)
 }
 
 #' @rdname LOOResult-methods
@@ -93,9 +93,19 @@ setMethod("coef", "LOOResult", function(object, ...) object@coefficients)
 #'     \code{\link{flag_influential}} (columns \code{sample}, \code{score},
 #'     \code{metric}, \code{method}, \code{flagged}); zero rows if flags have
 #'     not been computed.}
-#'   \item{\code{shifts()}}{Long table of feature-, term- and sample-level
-#'     shifts (columns include \code{delta}, \code{std_shift}, full and
-#'     leave-one-out p-values, q-values and ranks, and \code{sig_flip}).}
+#'   \item{\code{shifts()}}{Long table with one row per feature, model term
+#'     and left-out sample. Columns: \code{feature}, \code{term},
+#'     \code{sample} (the left-out sample); \code{beta_full} (coefficient
+#'     estimated from all samples); \code{se_loo} (standard error from the
+#'     leave-one-out refit, \emph{not} the full-sample standard error, which
+#'     is in \code{coef()}); \code{delta} (\code{beta_full} minus the
+#'     leave-one-out estimate); \code{std_shift} (\code{delta / se_loo});
+#'     \code{p_full}, \code{q_full}, \code{rank_full} (p-value, BH q-value
+#'     and within-term rank from the full-sample fit); \code{p_loo},
+#'     \code{q_loo}, \code{rank_loo} (the same from the leave-one-out fit);
+#'     \code{rank_change} (\code{rank_loo - rank_full}); \code{sig_flip}
+#'     (whether the q-value crossed 0.05); and \code{error} (whether the
+#'     refit failed).}
 #'   \item{\code{influenceScores()}}{Per-sample pooled influence scores
 #'     (\code{max_std_shift}, \code{median_abs_delta}, \code{n_sig_flips},
 #'     \code{n_features_shifted}).}
@@ -137,25 +147,25 @@ setGeneric("failures", function(object) standardGeneric("failures"))
 #' @rdname LOOResult-accessors
 #' @export
 setMethod("flags", "LOOResult", function(object) {
-    S4Vectors::DataFrame(object@flags, check.names = FALSE)
+  S4Vectors::DataFrame(object@flags, check.names = FALSE)
 })
 
 #' @rdname LOOResult-accessors
 #' @export
 setMethod("shifts", "LOOResult", function(object) {
-    S4Vectors::DataFrame(object@shifts, check.names = FALSE)
+  S4Vectors::DataFrame(object@shifts, check.names = FALSE)
 })
 
 #' @rdname LOOResult-accessors
 #' @export
 setMethod("influenceScores", "LOOResult", function(object) {
-    S4Vectors::DataFrame(object@influence, check.names = FALSE)
+  S4Vectors::DataFrame(object@influence, check.names = FALSE)
 })
 
 #' @rdname LOOResult-accessors
 #' @export
 setMethod("failures", "LOOResult", function(object) {
-    S4Vectors::DataFrame(object@failures, check.names = FALSE)
+  S4Vectors::DataFrame(object@failures, check.names = FALSE)
 })
 
 #' Tidy a LOOResult into a tibble
@@ -170,10 +180,10 @@ setMethod("failures", "LOOResult", function(object) {
 #' head(tidy(res, what = "influence"))
 #' @export
 tidy.LOOResult <- function(x, what = c("shifts", "influence", "flags"), ...) {
-    what <- match.arg(what)
-    out <- switch(what,
-                  shifts = x@shifts, influence = x@influence, flags = x@flags)
-    tibble::as_tibble(out)
+  what <- match.arg(what)
+  out <- switch(what,
+                shifts = x@shifts, influence = x@influence, flags = x@flags)
+  tibble::as_tibble(out)
 }
 
 #' @export
@@ -238,24 +248,24 @@ influence_by_term <- function(object) object@diagnostics$influence_by_term
 #' SummarizedExperiment::colData(se)
 #' @export
 addInfluence <- function(x, res, prefix = "loo_") {
-    if (!is(x, "SummarizedExperiment"))
-        stop("'x' must be a SummarizedExperiment.", call. = FALSE)
-    if (!is(res, "LOOResult"))
-        stop("'res' must be a LOOResult.", call. = FALSE)
-    if (!is.character(prefix) || length(prefix) != 1L || is.na(prefix))
-        stop("'prefix' must be a single string.", call. = FALSE)
-    if (is.null(colnames(x)) || !all(colnames(x) %in% res@influence$sample))
-        stop("Sample names of 'x' do not match the samples in 'res'.",
-             call. = FALSE)
-    inf <- res@influence
-    idx <- match(colnames(x), inf$sample)
-    cd <- SummarizedExperiment::colData(x)
-    for (nm in c("max_std_shift", "median_abs_delta", "n_sig_flips",
-                 "n_features_shifted"))
-        cd[[paste0(prefix, nm)]] <- inf[[nm]][idx]
-    if (nrow(res@flags) > 0L)
-        cd[[paste0(prefix, "flagged")]] <-
-            res@flags$flagged[match(colnames(x), res@flags$sample)]
-    SummarizedExperiment::colData(x) <- cd
-    x
+  if (!is(x, "SummarizedExperiment"))
+    stop("'x' must be a SummarizedExperiment.", call. = FALSE)
+  if (!is(res, "LOOResult"))
+    stop("'res' must be a LOOResult.", call. = FALSE)
+  if (!is.character(prefix) || length(prefix) != 1L || is.na(prefix))
+    stop("'prefix' must be a single string.", call. = FALSE)
+  if (is.null(colnames(x)) || !all(colnames(x) %in% res@influence$sample))
+    stop("Sample names of 'x' do not match the samples in 'res'.",
+         call. = FALSE)
+  inf <- res@influence
+  idx <- match(colnames(x), inf$sample)
+  cd <- SummarizedExperiment::colData(x)
+  for (nm in c("max_std_shift", "median_abs_delta", "n_sig_flips",
+               "n_features_shifted"))
+    cd[[paste0(prefix, nm)]] <- inf[[nm]][idx]
+  if (nrow(res@flags) > 0L)
+    cd[[paste0(prefix, "flagged")]] <-
+    res@flags$flagged[match(colnames(x), res@flags$sample)]
+  SummarizedExperiment::colData(x) <- cd
+  x
 }

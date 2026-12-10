@@ -1,3 +1,12 @@
+# looOmics 0.99.5
+
+- Require R >= 4.6.0 to match Bioconductor devel.
+- In the shift table (`shifts()`), the columns `beta` and `se` are renamed
+  `beta_full` (full-sample estimate) and `se_loo` (standard error of the
+  leave-one-out refit) so that `std_shift = delta / se_loo` is unambiguous;
+  every column of `shifts()` is now documented in `?LOOResult-accessors`.
+  `coef()` is unchanged and still reports the full-sample `beta` and `se`.
+  
 # looOmics 0.99.4
 
 Changes made in response to the Bioconductor package review.

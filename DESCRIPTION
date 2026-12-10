@@ -1,7 +1,7 @@
 Package: looOmics
 Type: Package
 Title: Leave-One-Out Sensitivity Analysis for Omics Differential Models
-Version: 0.99.4
+Version: 0.99.5
 Authors@R: person("Tanay", "Belapurkar", email = "btanay041@gmail.com",
     role = c("aut", "cre"), comment =c(ORCID="0009-0000-9468-0542"))
 Description: Performs sample-wise leave-one-out sensitivity analysis for
@@ -15,7 +15,7 @@ Description: Performs sample-wise leave-one-out sensitivity analysis for
     with voom, and DESeq2, with future-based parallel execution.
 License: MIT + file LICENSE
 Encoding: UTF-8
-Depends: R (>= 4.4.0)
+Depends: R (>= 4.6.0)
 Imports:
     broom,
     digest,

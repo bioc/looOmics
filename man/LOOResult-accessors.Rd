@@ -45,9 +45,19 @@ other Bioconductor tools without reaching into slots.
     \code{\link{flag_influential}} (columns \code{sample}, \code{score},
     \code{metric}, \code{method}, \code{flagged}); zero rows if flags have
     not been computed.}
-  \item{\code{shifts()}}{Long table of feature-, term- and sample-level
-    shifts (columns include \code{delta}, \code{std_shift}, full and
-    leave-one-out p-values, q-values and ranks, and \code{sig_flip}).}
+  \item{\code{shifts()}}{Long table with one row per feature, model term
+    and left-out sample. Columns: \code{feature}, \code{term},
+    \code{sample} (the left-out sample); \code{beta_full} (coefficient
+    estimated from all samples); \code{se_loo} (standard error from the
+    leave-one-out refit, \emph{not} the full-sample standard error, which
+    is in \code{coef()}); \code{delta} (\code{beta_full} minus the
+    leave-one-out estimate); \code{std_shift} (\code{delta / se_loo});
+    \code{p_full}, \code{q_full}, \code{rank_full} (p-value, BH q-value
+    and within-term rank from the full-sample fit); \code{p_loo},
+    \code{q_loo}, \code{rank_loo} (the same from the leave-one-out fit);
+    \code{rank_change} (\code{rank_loo - rank_full}); \code{sig_flip}
+    (whether the q-value crossed 0.05); and \code{error} (whether the
+    refit failed).}
   \item{\code{influenceScores()}}{Per-sample pooled influence scores
     (\code{max_std_shift}, \code{median_abs_delta}, \code{n_sig_flips},
     \code{n_features_shifted}).}

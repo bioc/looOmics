@@ -99,8 +99,10 @@ other coefficients, for example `terms = "conditionB"` to score only the
 condition effect.
 
 The `shifts` table records, for every feature, model term, and left-out
-sample, the full-sample coefficient, the raw shift (`delta`), the
-standardized deletion shift (`std_shift`), full and leave-one-out p-values,
+sample, the full-sample coefficient (`beta_full`), the standard error of the
+leave-one-out refit (`se_loo`, not the full-sample standard error), the raw
+shift (`delta`), the standardized deletion shift (`std_shift = delta / se_loo`),
+full and leave-one-out p-values,
 BH-adjusted q-values, within-term feature ranks, rank changes, and whether
 the feature's significance status flipped. A positive `rank_change` means the
 feature moved to a numerically larger (weaker) rank after sample deletion:
@@ -277,7 +279,7 @@ sh <- as.data.frame(shifts(res_dex))
 sh <- sh[sh$sample == top_sample & sh$term == "dextrt" &
          !is.na(sh$std_shift), ]
 head(sh[order(-abs(sh$std_shift)),
-        c("feature", "beta", "delta", "std_shift", "q_full", "q_loo")])
+        c("feature", "beta_full", "delta", "std_shift", "q_full", "q_loo")])
 ```
 
 For SRR1039517 the largest `dex` shift is for ENSG00000106366: its estimate
@@ -369,7 +371,7 @@ sh <- as.data.frame(shifts(res_gp))
 sh <- sh[sh$sample == "M11Fcsw" & sh$term == "SampleTypeOcean" &
          !is.na(sh$std_shift), ]
 head(sh[order(-abs(sh$std_shift)),
-        c("feature", "beta", "delta", "std_shift", "q_full", "q_loo")], 5)
+        c("feature", "beta_full", "delta", "std_shift", "q_full", "q_loo")], 5)
 
 # sequencing depth per sample
 colSums(assay(tse, "counts"))
